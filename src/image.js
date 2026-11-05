@@ -23,6 +23,7 @@ export const IMAGE_MAX_WIDTH = 1200
 /** Calidades que se prueban, de mejor a peor, hasta que la imagen entra en el tope. */
 const QUALITIES = [82, 70, 58, 45]
 
+/** @type {(tag: string, name: string) => string | null} */
 const ATTR = (tag, name) => new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(1).find((v) => v != null) || null
 
 /**
@@ -33,6 +34,7 @@ const ATTR = (tag, name) => new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`
  * @returns {Record<string,string>}
  */
 export function metaTags (html) {
+  /** @type {Record<string, string>} */
   const out = {}
   for (const m of String(html).matchAll(/<meta\b[^>]*>/gi)) {
     const tag = m[0]
@@ -59,7 +61,13 @@ export function pickImage (html, pageUrl) {
   return { url, alt: m['og:image:alt'] || m['twitter:image:alt'] || null }
 }
 
-/** Descarga con tope: un cuerpo enorme no se traga entero solo para descartarlo. */
+/**
+ * Descarga con tope: un cuerpo enorme no se traga entero solo para descartarlo.
+ * @param {string} url
+ * @param {number} maxBytes
+ * @param {{ fetch?: typeof fetch, accept?: string, timeoutMs?: number }} [opts]
+ * @returns {Promise<Buffer>}
+ */
 export async function download (url, maxBytes, { fetch: f = fetch, accept, timeoutMs = 20000 } = {}) {
   const res = await f(url, {
     redirect: 'follow',
@@ -79,18 +87,22 @@ export async function download (url, maxBytes, { fetch: f = fetch, accept, timeo
  * Re-codifica a JPEG hasta que entra en el tope. Baja la calidad, no el ancho, salvo
  * que sea más ancha de la cuenta: una tarjeta social no necesita más de 1200 px.
  * @param {Buffer} bytes
+ * @param {{ maxBytes?: number, maxWidth?: number }} [opts]
  * @returns {Promise<{ bytes: Buffer, mime: string, width: number, height: number }>}
  */
 export async function normalize (bytes, { maxBytes = IMAGE_MAX_BYTES, maxWidth = IMAGE_MAX_WIDTH } = {}) {
   const base = sharp(bytes, { failOn: 'error' }).rotate().flatten({ background: '#0e1116' })
   const meta = await sharp(bytes).metadata()
   const resized = meta.width && meta.width > maxWidth ? base.resize({ width: maxWidth }) : base
+  /** @type {{ data: Buffer, info: import('sharp').OutputInfo } | null} */
   let last = null
   for (const quality of QUALITIES) {
     const out = await resized.clone().jpeg({ quality, mozjpeg: true }).toBuffer({ resolveWithObject: true })
     last = out
     if (out.data.length <= maxBytes) break
   }
+  // QUALITIES no está vacío: el bucle corre al menos una vez.
+  if (!last) throw new Error('normalize: no quality tried')
   if (last.data.length > maxBytes) {
     throw Object.assign(new Error(`does not fit in ${maxBytes} bytes even at the lowest quality (${last.data.length})`), { code: 'too-large' })
   }
@@ -105,6 +117,7 @@ export async function normalize (bytes, { maxBytes = IMAGE_MAX_BYTES, maxWidth =
  * el medio no tenga `og:image`, conteste 403 o sirva un WebP roto no es motivo para
  * quedarse sin post.
  * @param {string|null} source
+ * @param {{ fetch?: typeof fetch, log?: (m: string) => void }} [opts]
  * @returns {Promise<{ bytes: Buffer, mime: string, width: number, height: number, alt: string|null, from: string }|null>}
  */
 export async function imageForSource (source, { fetch: f = fetch, log = () => {} } = {}) {
@@ -118,7 +131,7 @@ export async function imageForSource (source, { fetch: f = fetch, log = () => {}
     log(`image: ${found.url} → ${img.width}×${img.height}, ${Math.round(img.bytes.length / 1024)} KB`)
     return { ...img, alt: found.alt, from: found.url }
   } catch (err) {
-    log(`image: no image from ${source}: ${err.message}`)
+    log(`image: no image from ${source}: ${/** @type {Error} */ (err).message}`)
     return null
   }
 }

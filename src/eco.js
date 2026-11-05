@@ -18,6 +18,30 @@ import { ContentClient, buildUrl } from '@dotrino/content-client'
 import { canonical, extractLinks, extractTags, fitEco } from './text.js'
 import { IMAGE_MAX_BYTES } from './image.js'
 
+/** @typedef {import('./identity.js').BotIdentity} BotIdentity */
+/** @typedef {{ owner: string, cid: string, mime: string, size: number, width?: number, height?: number }} Media */
+/** @typedef {{ bytes: Uint8Array, mime: string, width?: number, height?: number, alt?: string | null }} Image */
+/**
+ * Un eco, con la forma de la app (`dotrino-eco`).
+ * @typedef {object} Eco
+ * @property {string} id
+ * @property {string} author
+ * @property {string} authorName
+ * @property {string} text
+ * @property {string[]} links
+ * @property {string[]} tags
+ * @property {number} lat
+ * @property {number} lng
+ * @property {number} createdAt
+ * @property {number} expiresAt
+ * @property {null} repostOf
+ * @property {null} replyTo
+ * @property {null} quoted
+ * @property {Media | null} media
+ * @property {string} [sig]
+ * @property {{ owner: string, cid: string }} [pub]
+ */
+
 export const TTL_24H = 24 * 60 * 60 * 1000
 /** Quito. El eco es «global» para cualquiera; el punto solo dice desde dónde habla Dotrino. */
 export const POS = { lat: -0.1807, lng: -78.4678 }
@@ -29,21 +53,26 @@ export const ECO_APP = 'https://eco.dotrino.com/'
  * `#fragment` no da tarjeta: los rastreadores no lo ven— y su botón «Abrir» lleva a eco.
  */
 export const PERMALINK_BASE = (process.env.SOCIAL_PERMALINK_BASE || 'https://dotrino.com').replace(/\/+$/, '')
+/** @type {(cid: string) => string} */
 export const permalinkOf = (cid) => `${PERMALINK_BASE}/p/${cid}`
 /**
  * La URL pública de un blob (la imagen). Es lo que adjunta Buffer al post y lo que
  * pinta la tarjeta: una sola imagen, en el node de su dueño, para las dos cosas.
  */
+/** @type {(cid: string) => string} */
 export const publicUrlOf = (cid) => `${PERMALINK_BASE}/c/${cid}`
 
 /**
  * Arma y firma un eco. `text` se recorta a lo que cabe; `source` va en `links`;
  * `media` (la imagen ya subida) va DENTRO de lo firmado, porque la imagen es parte
  * de lo que el autor dijo.
+ * @param {{ text: string, source?: string | null, media?: Media | null, identity: BotIdentity, now?: number }} opts
+ * @returns {Promise<Eco>}
  */
 export async function buildEco ({ text, source, media = null, identity, now = Date.now() }) {
   const body = fitEco(text)
   const links = [...new Set([...(source ? [source] : []), ...extractLinks(body)])].slice(0, 4)
+  /** @type {Eco} */
   const eco = {
     id: randomUUID(),
     author: identity.publickey,
@@ -61,7 +90,12 @@ export async function buildEco ({ text, source, media = null, identity, now = Da
   return eco
 }
 
-/** El beacon en geo: el mismo `publishPin` que usa la app. */
+/**
+ * El beacon en geo: el mismo `publishPin` que usa la app.
+ * @param {Eco} eco
+ * @param {BotIdentity} identity
+ * @param {{ geoUrl?: string, fetch?: typeof fetch }} [opts]
+ */
 export async function publishPin (eco, identity, { geoUrl, fetch: f } = {}) {
   const geo = createGeoClient({
     signData: (d) => identity.signData(d),
@@ -76,9 +110,9 @@ export async function publishPin (eco, identity, { geoUrl, fetch: f } = {}) {
  * La imagen de la noticia, subida al node como blob PÚBLICO y en claro, y pineada:
  * si caducara a las 24 h la tarjeta del permalink se quedaría en blanco mientras el
  * enlace sigue vivo en la red donde se publicó.
- * @param {any} cc  cliente del node ya conectado
- * @param {{ bytes: Uint8Array, mime: string, width?: number, height?: number }} image
- * @returns {Promise<{ owner:string, cid:string, mime:string, size:number, width?:number, height?:number }>}
+ * @param {ContentClient} cc  cliente del node ya conectado
+ * @param {Image} image
+ * @returns {Promise<Media>}
  */
 export async function attachImage (cc, image) {
   if (image.bytes.length > IMAGE_MAX_BYTES) {
@@ -86,6 +120,7 @@ export async function attachImage (cc, image) {
   }
   const ref = await cc.put(image.bytes, { encrypt: false, acl: 'public', mime: image.mime, ttlMs: TTL_24H })
   await cc.pin(ref.cid)
+  /** @type {Media} */
   const out = { owner: ref.owner, cid: ref.cid, mime: image.mime, size: image.bytes.length }
   if (image.width) out.width = image.width
   if (image.height) out.height = image.height
@@ -95,8 +130,10 @@ export async function attachImage (cc, image) {
 /**
  * La copia pública del eco (ya firmado) en el node de su dueño, por el plano de
  * control, y pineada. Lo mismo que `publishPublicCopy` + `pinPublic` de la app.
- * @param {{ cc?: any }} [opts]  un `ContentClient` ya conectado (para reusar sesión o para probar)
- * @returns {Promise<{ cid:string, owner:string, url:string }>}
+ * @param {Eco} eco
+ * @param {BotIdentity} identity
+ * @param {{ cc?: ContentClient | null, pin?: boolean }} [opts]  un `ContentClient` ya conectado (para reusar sesión o para probar)
+ * @returns {Promise<{ cid:string, owner:string, url:string, permalink:string }>}
  */
 export async function publishPublicCopy (eco, identity, { cc = null, pin = true } = {}) {
   const client = cc || await ContentClient.connect({ link: identity.link })
@@ -130,19 +167,21 @@ export async function publishPublicCopy (eco, identity, { cc = null, pin = true 
  * La imagen va PRIMERO porque su `cid` entra en lo que se firma. Si falla, el eco sale
  * igual sin ella: una imagen no vale un post.
  *
- * @param {{ text:string, source?:string|null, image?:object|null, identity:object, log?:Function }} opts
- * @returns {Promise<{ eco:object, cid:string, owner:string, url:string, permalink:string,
+ * @param {{ text:string, source?:string|null, image?:Image|null, identity:BotIdentity, log?:(m:string)=>void }} opts
+ * @returns {Promise<{ eco:Eco, cid:string, owner:string, url:string, permalink:string,
  *   image:{ url:string, altText:string }|null }>}
  */
 export async function publishEco ({ text, source, image = null, identity, log = () => {} }) {
   const cc = await ContentClient.connect({ link: identity.link })
   try {
+    /** @type {Media | null} */
     let media = null
     if (image) {
       try {
         media = await attachImage(cc, image)
         log(`eco: image ${media.cid.slice(0, 20)}… → ${publicUrlOf(media.cid)}`)
-      } catch (err) {
+      } catch (e) {
+        const err = /** @type {Error & { code?: string }} */ (e)
         log(`eco: image not attached (${err.code || 'error'}): ${err.message}`)
       }
     }
@@ -159,7 +198,8 @@ export async function publishEco ({ text, source, image = null, identity, log = 
     return {
       eco,
       ...ref,
-      image: media ? { url: publicUrlOf(media.cid), altText: (image.alt || eco.text).slice(0, 400) } : null
+      // `media` solo existe si había `image`.
+      image: media ? { url: publicUrlOf(media.cid), altText: (/** @type {Image} */ (image).alt || eco.text).slice(0, 400) } : null
     }
   } finally {
     try { await cc.close?.() } catch (_) {}

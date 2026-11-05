@@ -11,13 +11,18 @@ const URL_RE = /(?:^|[\s(])((?:https?:\/\/)?(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}(?:\
 const FILE_EXT = new Set(['html', 'htm', 'js', 'json', 'css', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'txt', 'md'])
 const TAG_RE = /(?:^|[\s(])#([\p{L}\p{N}_]{1,30})/gu
 
+/**
+ * @param {unknown} text
+ * @returns {string[]} hasta 4 enlaces, sin repetir
+ */
 export function extractLinks (text) {
+  /** @type {string[]} */
   const out = []
   let m
   while ((m = URL_RE.exec(String(text))) !== null) {
     let u = m[1].replace(/[.,;:!?)]+$/, '')
     if (!/^https?:\/\//i.test(u)) {
-      const tld = u.split('/')[0].split('.').pop().toLowerCase()
+      const tld = /** @type {string} */ (u.split('/')[0].split('.').pop()).toLowerCase()
       if (FILE_EXT.has(tld)) continue
       u = 'https://' + u
     }
@@ -26,7 +31,12 @@ export function extractLinks (text) {
   return [...new Set(out)].slice(0, 4)
 }
 
+/**
+ * @param {unknown} text
+ * @returns {string[]} hasta 6 etiquetas, en minúsculas
+ */
 export function extractTags (text) {
+  /** @type {string[]} */
   const tags = []
   let m
   while ((m = TAG_RE.exec(String(text))) !== null) tags.push(m[1])
@@ -36,6 +46,9 @@ export function extractTags (text) {
 /**
  * Recorta a ECO_MAX por frase entera (punto, signo de cierre) y, si ni una frase
  * cabe, por palabra con «…». Los #hashtags del final se conservan si caben.
+ * @param {unknown} text
+ * @param {number} [max]
+ * @returns {string}
  */
 export function fitEco (text, max = ECO_MAX) {
   const t = String(text || '').trim().replace(/\s+/g, ' ')
@@ -60,6 +73,8 @@ export function fitEco (text, max = ECO_MAX) {
 /**
  * Lo que FIRMA un eco. Copia literal de `dotrino-eco/src/feed/canonical.js`: es el
  * contrato de la app y un eco del bot tiene que verificar igual que uno de la app.
+ * @param {Record<string, any>} eco
+ * @returns {string}
  */
 export function canonical (eco) {
   return JSON.stringify({
@@ -80,6 +95,9 @@ export function canonical (eco) {
 /**
  * El cuerpo de cada red: el texto + el enlace al eco. En X solo cabe el eco (la
  * fuente ya va dentro del eco); en LinkedIn y Discord se citan los dos.
+ * @param {string} platform
+ * @param {{ text: string, source?: string | null, ecoUrl: string }} parts
+ * @returns {string}
  */
 export function bodyFor (platform, { text, source, ecoUrl }) {
   if (platform === 'twitter') return `${text} ${ecoUrl}`
@@ -93,6 +111,7 @@ export function bodyFor (platform, { text, source, ecoUrl }) {
  * Lo que puede medir cada post redactado por la IA. X: 280 menos el enlace del eco, que
  * X cuenta como 23 más el espacio.
  */
+/** @type {Record<string, { min: number, max: number }>} */
 export const POST_LIMITS = {
   twitter: { min: 80, max: 256 },
   linkedin: { min: 200, max: 600 },
@@ -113,6 +132,8 @@ const VOSEO_RE = new RegExp(`(?<!\\p{L})(${VOSEO.join('|')})(?!\\p{L})`, 'giu')
 /**
  * Los fallos de un post redactado; vacío si se puede publicar. Los mensajes van en
  * inglés (son logs) y se le devuelven tal cual al modelo para que corrija.
+ * @param {string} platform
+ * @param {unknown} text
  * @returns {string[]}
  */
 export function checkPost (platform, text) {

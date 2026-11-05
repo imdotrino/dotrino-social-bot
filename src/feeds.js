@@ -13,8 +13,17 @@ export const FEED_MAX_BYTES = 5 * 1024 * 1024
 /** Lo que aporta cada medio como mucho: que uno que publica 50 al día no tape a los demás. */
 export const PER_FEED_MAX = 12
 
+/** @typedef {{ title: string, url: string, publishedAt: number, summary: string }} FeedEntry */
+/** @typedef {FeedEntry & { outlet: string, lang: string | null }} FeedItem */
+/** @typedef {{ name: string, url: string, lang?: string }} Feed */
+
+/** @type {Record<string, string>} */
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
 
+/**
+ * @param {unknown} s
+ * @returns {string}
+ */
 export function decodeEntities (s) {
   return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
     if (e[0] === '#') {
@@ -25,7 +34,11 @@ export function decodeEntities (s) {
   })
 }
 
-/** Texto plano de un fragmento HTML: sin etiquetas, con las entidades resueltas. */
+/**
+ * Texto plano de un fragmento HTML: sin etiquetas, con las entidades resueltas.
+ * @param {unknown} html
+ * @returns {string}
+ */
 export function plainText (html) {
   return decodeEntities(String(html)
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
@@ -34,7 +47,12 @@ export function plainText (html) {
     .trim()
 }
 
-/** El contenido crudo de la primera etiqueta de `names` que exista y no esté vacía. */
+/**
+ * El contenido crudo de la primera etiqueta de `names` que exista y no esté vacía.
+ * @param {string} block
+ * @param {string[]} names
+ * @returns {string}
+ */
 function field (block, names) {
   for (const name of names) {
     const m = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)</${name}>`, 'i').exec(block)
@@ -43,14 +61,22 @@ function field (block, names) {
   return ''
 }
 
-/** CDATA va tal cual; lo demás viene escapado (un `&lt;p&gt;` es un `<p>`). */
+/**
+ * CDATA va tal cual; lo demás viene escapado (un `&lt;p&gt;` es un `<p>`).
+ * @param {string} raw
+ * @returns {string}
+ */
 function unwrap (raw) {
   const s = String(raw).trim()
   const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(s)
   return cdata ? cdata[1] : decodeEntities(s)
 }
 
-/** Atom: `<link rel="alternate" href="…"/>` (sin `rel` también es alternate). */
+/**
+ * Atom: `<link rel="alternate" href="…"/>` (sin `rel` también es alternate).
+ * @param {string} block
+ * @returns {string}
+ */
 function atomLink (block) {
   let first = ''
   for (const m of block.matchAll(/<link\b([^>]*?)\/?>/gi)) {
@@ -66,9 +92,12 @@ function atomLink (block) {
 /**
  * Las entradas de un feed RSS 2.0 o Atom. Se descarta la que no tenga título, enlace
  * http(s) o fecha legible: sin fecha no se puede saber si es noticia.
- * @returns {{ title:string, url:string, publishedAt:number, summary:string }[]}
+ * @param {unknown} xml
+ * @param {string} feedUrl
+ * @returns {FeedEntry[]}
  */
 export function parseFeed (xml, feedUrl) {
+  /** @type {FeedEntry[]} */
   const out = []
   for (const [, , block] of String(xml).matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
     const title = plainText(unwrap(field(block, ['title'])))
@@ -84,7 +113,11 @@ export function parseFeed (xml, feedUrl) {
   return out
 }
 
-/** La misma noticia con otro `utm_`, otra `www.` u otra barra final sigue siendo la misma. */
+/**
+ * La misma noticia con otro `utm_`, otra `www.` u otra barra final sigue siendo la misma.
+ * @param {string} u
+ * @returns {string}
+ */
 export function normalizeUrl (u) {
   try {
     const x = new URL(u)
@@ -102,9 +135,11 @@ export function normalizeUrl (u) {
  * Lo publicado por los medios desde `since`, sin duplicados, de lo más nuevo a lo más
  * viejo. Un medio caído se informa en `failed` y no para a los demás; que caigan TODOS
  * lo decide quien llama.
- * @param {{ name:string, url:string, lang?:string }[]} feeds
+ * @param {Feed[]} feeds
+ * @param {{ since: number, now?: number, fetch?: typeof fetch }} opts
+ * @returns {Promise<{ items: FeedItem[], failed: string[] }>}
  */
-export async function fetchFeeds (feeds, { since, now = Date.now(), fetch: f = fetch } = {}) {
+export async function fetchFeeds (feeds, { since, now = Date.now(), fetch: f = fetch }) {
   const settled = await Promise.allSettled(feeds.map(async (feed) => {
     const xml = await download(feed.url, FEED_MAX_BYTES, { fetch: f, accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8' })
     const items = parseFeed(xml.toString('utf8'), feed.url)
@@ -117,8 +152,11 @@ export async function fetchFeeds (feeds, { since, now = Date.now(), fetch: f = f
       .slice(0, PER_FEED_MAX)
       .map((it) => ({ ...it, outlet: feed.name, lang: feed.lang || null }))
   }))
+  /** @type {string[]} */
   const failed = []
+  /** @type {Set<string>} */
   const seen = new Set()
+  /** @type {FeedItem[]} */
   const items = []
   settled.forEach((r, i) => {
     if (r.status === 'rejected') { failed.push(`${feeds[i].name}: ${r.reason?.message}`); return }

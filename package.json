@@ -15,7 +15,8 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "post": "node bin/cli.js post"
+    "post": "node bin/cli.js post",
+    "type-check": "tsc --noEmit"
   },
   "engines": {
     "node": ">=22"
@@ -33,5 +34,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/imdotrino/dotrino-social-bot.git"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3"
   }
 }

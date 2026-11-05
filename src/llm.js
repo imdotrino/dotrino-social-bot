@@ -6,8 +6,8 @@ export const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions'
 export const DEEPSEEK_MODEL = process.env.SOCIAL_LLM_MODEL || 'deepseek-chat'
 
 /**
- * @param {{ apiKey:string, messages:{role:string,content:string}[], temperature?:number }} opts
- * @returns {Promise<object>} el JSON que contestó el modelo
+ * @param {{ apiKey:string, messages:{role:string,content:string}[], temperature?:number, fetch?: typeof fetch, timeoutMs?: number }} opts
+ * @returns {Promise<any>} el JSON que contestó el modelo (lo comprueba quien llama)
  */
 export async function askJson ({ apiKey, messages, temperature = 0.3, fetch: f = fetch, timeoutMs = 180000 }) {
   if (!apiKey) throw Object.assign(new Error('missing DEEPSEEK_API_KEY'), { code: 'no-llm-key' })

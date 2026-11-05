@@ -18,6 +18,24 @@ import { askJson } from './llm.js'
 import { checkPost } from './text.js'
 import { feedsPath, poolPath, statePath, readJson, writeJson } from './paths.js'
 
+/** @typedef {import('./feeds.js').FeedItem} FeedItem */
+/** @typedef {FeedItem & { why: string }} Pick */
+/**
+ * Una noticia ya redactada, en el pool.
+ * @typedef {object} PoolItem
+ * @property {string} source       la URL del artículo
+ * @property {string} title
+ * @property {string} outlet
+ * @property {string} publishedAt  ISO
+ * @property {string} addedAt      ISO
+ * @property {string} why
+ * @property {Record<string, string>} texts  red → texto
+ */
+/** @typedef {{ items: PoolItem[] }} Pool */
+/** @typedef {{ ts: string, source?: string | null, title?: string, eco?: string, permalink?: string, image?: string | null, text?: string }} HistoryEntry */
+/** @typedef {Record<string, { history: HistoryEntry[] }>} State */
+/** @typedef {(opts: { apiKey: string, messages: { role: string, content: string }[], temperature?: number }) => Promise<any>} Ask */
+
 const DAY = 24 * 60 * 60 * 1000
 /** Lo más vieja que puede ser una noticia al publicarse. */
 export const POST_MAX_AGE_MS = 3 * DAY
@@ -34,28 +52,40 @@ export const ARTICLE_MAX_CHARS = 6000
 export const MIN_SOURCE_CHARS = 300
 export const PLATFORM_KEYS = ['twitter', 'linkedin', 'discord']
 
+/** @type {() => Pool} */
 export const readPool = () => readJson(poolPath(), { items: [] })
+/** @type {() => State} */
 export const readState = () => readJson(statePath(), {})
+/** @type {(all: State) => void} */
 export const writeState = (all) => writeJson(statePath(), all)
 
+/** @returns {import('./feeds.js').Feed[]} */
 export function readFeeds () {
   const feeds = readJson(feedsPath(), null)?.feeds
   if (!Array.isArray(feeds) || !feeds.length) throw Object.assign(new Error(`${feedsPath()}: no feeds`), { code: 'no-feeds' })
   return feeds
 }
 
+/** @type {(ms: number) => string} */
 const iso = (ms) => new Date(ms).toISOString()
+/** @type {(item: PoolItem, now: number) => boolean} */
 const isFresh = (item, now) => now - Date.parse(item.publishedAt) <= POST_MAX_AGE_MS
 
-/** Qué fuentes salieron ya y en qué redes: url normalizada → Set(red). */
+/**
+ * Qué fuentes salieron ya y en qué redes: url normalizada → Set(red).
+ * @param {State | null | undefined} state
+ * @returns {Map<string, Set<string>>}
+ */
 export function publishedSources (state) {
+  /** @type {Map<string, Set<string>>} */
   const out = new Map()
   for (const [platform, s] of Object.entries(state || {})) {
     for (const h of s?.history || []) {
       if (!h.source) continue
       const k = normalizeUrl(h.source)
-      if (!out.has(k)) out.set(k, new Set())
-      out.get(k).add(platform)
+      let nets = out.get(k)
+      if (!nets) { nets = new Set(); out.set(k, nets) }
+      nets.add(platform)
     }
   }
   return out
@@ -65,12 +95,18 @@ export function publishedSources (state) {
  * Las reglas se aplican también AL PUBLICAR, con las de hoy: un texto que se redactó con
  * reglas anteriores y ya no las cumple no sale.
  */
+/** @type {(it: PoolItem, platform: string) => boolean} */
 const passes = (it, platform) => checkPost(platform, it.texts?.[platform]).length === 0
 
 /**
  * La noticia que le toca a una red: fresca, redactada para esa red (y que cumpla las
  * reglas) y sin publicar en ella. Entre esas, la que no salió en NINGUNA red (así cada
  * red cuenta una distinta mientras haya) y, a igualdad, la más reciente. `null` si no hay.
+ * @param {Pool | null | undefined} pool
+ * @param {State | null | undefined} state
+ * @param {string} platform
+ * @param {{ now?: number }} [opts]
+ * @returns {PoolItem | null}
  */
 export function pickNews (pool, state, platform, { now = Date.now() } = {}) {
   const published = publishedSources(state)
@@ -80,7 +116,13 @@ export function pickNews (pool, state, platform, { now = Date.now() } = {}) {
   return open.find((it) => !published.has(normalizeUrl(it.source))) || open[0] || null
 }
 
-/** Cuántas noticias frescas, válidas para las tres redes, quedan sin publicar en ninguna. */
+/**
+ * Cuántas noticias frescas, válidas para las tres redes, quedan sin publicar en ninguna.
+ * @param {Pool | null | undefined} pool
+ * @param {State | null | undefined} state
+ * @param {{ now?: number }} [opts]
+ * @returns {number}
+ */
 export function readyCount (pool, state, { now = Date.now() } = {}) {
   const published = publishedSources(state)
   return (pool?.items || [])
@@ -91,6 +133,8 @@ export function readyCount (pool, state, { now = Date.now() } = {}) {
 /**
  * Lo que se usa de un artículo: la fecha que declara y su texto. La fecha del artículo
  * manda sobre la del feed: hay feeds que vuelven a listar entradas viejas.
+ * @param {unknown} html
+ * @returns {{ publishedAt: number | null, description: string | null, text: string }}
  */
 export function articleFrom (html) {
   const s = String(html)
@@ -144,6 +188,8 @@ Responde SOLO con JSON: {"twitter":"…","linkedin":"…","discord":"…"}`
 /**
  * El modelo elige, entre las candidatas, hasta `count` noticias. Solo se aceptan índices
  * que existan: lo que no se pueda atar a una candidata no pasa.
+ * @param {{ apiKey: string, candidates: FeedItem[], recentTitles?: string[], count: number, ask?: Ask }} opts
+ * @returns {Promise<Pick[]>}
  */
 export async function selectNews ({ apiKey, candidates, recentTitles = [], count, ask = askJson }) {
   const list = candidates.map((c, i) => `[${i}] (${c.outlet}, ${iso(c.publishedAt).slice(0, 10)}) ${c.title} — ${c.summary.slice(0, 220)}`)
@@ -157,7 +203,9 @@ export async function selectNews ({ apiKey, candidates, recentTitles = [], count
     ...list
   ].join('\n')
   const out = await ask({ apiKey, messages: [{ role: 'system', content: SELECT_PROMPT }, { role: 'user', content: user }] })
+  /** @type {Pick[]} */
   const chosen = []
+  /** @type {Set<number>} */
   const seen = new Set()
   for (const p of Array.isArray(out?.picks) ? out.picks : []) {
     const i = Number(p?.i)
@@ -172,8 +220,11 @@ export async function selectNews ({ apiKey, candidates, recentTitles = [], count
 /**
  * Las tres versiones de una noticia. Si no pasan `checkPost`, se le devuelven los fallos
  * al modelo UNA vez; si tampoco, se lanza y esa noticia no entra.
+ * @param {{ apiKey: string, item: FeedItem, body: string, ask?: Ask, log?: (m: string) => void }} opts
+ * @returns {Promise<Record<string, string>>} red → texto
  */
 export async function writePosts ({ apiKey, item, body, ask = askJson, log = () => {} }) {
+  /** @type {{ role: string, content: string }[]} */
   const messages = [
     { role: 'system', content: WRITE_PROMPT },
     {
@@ -208,7 +259,8 @@ export async function writePosts ({ apiKey, item, body, ask = askJson, log = () 
  * (ni red ni bóveda): por eso se puede correr antes de cada post.
  *
  * @param {{ getApiKey: () => Promise<string>, dry?: boolean, force?: boolean, now?: number,
- *   log?: (m:string)=>void, fetch?: typeof fetch, ask?: typeof askJson }} opts
+ *   log?: (m:string)=>void, fetch?: typeof fetch, ask?: Ask }} opts
+ * @returns {Promise<{ added: PoolItem[], ready: number, dry?: true }>}
  */
 export async function refreshNews ({ getApiKey, dry = false, force = false, now = Date.now(), log = console.log, fetch: f = fetch, ask = askJson }) {
   const pool = readPool()
@@ -231,7 +283,9 @@ export async function refreshNews ({ getApiKey, dry = false, force = false, now 
 
   const apiKey = await getApiKey()
   const picks = await selectNews({ apiKey, candidates, recentTitles: pool.items.slice(-20).map((it) => it.title), count: need + 2, ask })
+  /** @type {PoolItem[]} */
   const added = []
+  /** @type {string[]} */
   const rejected = []
   for (const c of picks) {
     if (added.length >= need) break
@@ -242,7 +296,7 @@ export async function refreshNews ({ getApiKey, dry = false, force = false, now 
       } catch (e) {
         // Muchos medios no dejan leer el artículo a un bot; el resumen del feed es texto
         // del propio medio, y MIN_SOURCE_CHARS decide si da para escribir.
-        log(`[refresh] ${c.url}: article not readable (${e.message}); writing from the feed summary`)
+        log(`[refresh] ${c.url}: article not readable (${/** @type {Error} */ (e).message}); writing from the feed summary`)
       }
       const publishedAt = article?.publishedAt ?? c.publishedAt
       if (now - publishedAt > CANDIDATE_MAX_AGE_MS) throw new Error(`the article itself is dated ${iso(publishedAt)}`)
@@ -252,8 +306,9 @@ export async function refreshNews ({ getApiKey, dry = false, force = false, now 
       added.push({ source: c.url, title: c.title, outlet: c.outlet, publishedAt: iso(publishedAt), addedAt: iso(now), why: c.why, texts })
       log(`[refresh] + ${c.outlet} ${iso(publishedAt).slice(0, 10)}: ${c.title}`)
     } catch (e) {
-      rejected.push(`${c.url}: ${e.message}`)
-      log(`[refresh] skip ${c.url}: ${e.message}`)
+      const msg = /** @type {Error} */ (e).message
+      rejected.push(`${c.url}: ${msg}`)
+      log(`[refresh] skip ${c.url}: ${msg}`)
     }
   }
   if (!added.length) {

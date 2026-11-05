@@ -18,11 +18,22 @@ import { waitForSecrets } from '@dotrino/vault/service'
 export const NS = 'eco'
 export const LABEL = 'social-bot'
 
+/** @returns {string} */
 export function identityDir () { return process.env.SOCIAL_BOT_DIR || dataDir('dotrino-social-bot') }
 
 /**
- * @returns {Promise<{ publickey:string, owner:string, iss:string, raw:object, link:object,
- *   signData:(d:object)=>Promise<string>, secretsArgs:object }>}
+ * @typedef {object} BotIdentity
+ * @property {string} publickey
+ * @property {string} owner
+ * @property {string} iss
+ * @property {any} raw   el enlace tal cual lo guarda remote-agent
+ * @property {any} link  lo que espera `ContentClient.connect`
+ * @property {(d: unknown) => Promise<string>} signData
+ * @property {import('@dotrino/vault/service').SecretsArgs} secretsArgs
+ */
+
+/**
+ * @returns {Promise<BotIdentity>}
  */
 export async function loadBotIdentity () {
   const dir = identityDir()
@@ -63,6 +74,10 @@ export async function loadBotIdentity () {
 /**
  * Los secretos del cajón `eco`. Espera a la bóveda (sin ella no se opera) y lanza si
  * falta alguno de `required`.
+ * @param {BotIdentity} identity
+ * @param {string[]} required
+ * @param {{ log?: (m: string) => void }} [opts]
+ * @returns {Promise<Record<string, string>>}
  */
 export async function loadSecrets (identity, required, { log = console.log } = {}) {
   const secrets = await waitForSecrets({ ...identity.secretsArgs, onRetry: (e, ms) => log(`[vault] ${e.message}; retry in ${Math.round(ms / 1000)}s`) })

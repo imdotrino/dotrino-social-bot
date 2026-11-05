@@ -103,11 +103,15 @@ try {
   } else { usage(); process.exit(2) }
   await depsNotice()
 } catch (e) {
-  console.error(e.message)
+  console.error(/** @type {Error} */ (e).message)
   process.exit(1)
 }
 
-/** How a certificate is described now: by the record it is tied to, not by a clock. */
+/**
+ * How a certificate is described now: by the record it is tied to, not by a clock.
+ * @param {{ seq?: unknown, exp?: unknown } | null | undefined} cert
+ * @returns {string}
+ */
 function describeCert (cert) {
   if (typeof cert?.seq === 'number') return `record #${cert.seq}`
   if (typeof cert?.exp === 'number') return `old model · expires ${new Date(cert.exp).toISOString().slice(0, 10)}`
@@ -123,5 +127,8 @@ async function depsNotice () {
     const { printDependencyNotices } = await import('@dotrino/update/deps')
     const { fileURLToPath } = await import('node:url')
     await printDependencyNotices({ dir: fileURLToPath(new URL('..', import.meta.url)) })
-  } catch (e) { console.error('[update] could not check the dependencies:', e.code || e.message) }
+  } catch (err) {
+    const e = /** @type {Error & { code?: string }} */ (err)
+    console.error('[update] could not check the dependencies:', e.code || e.message)
+  }
 }

@@ -3,12 +3,19 @@
 
 const ENDPOINT = 'https://api.buffer.com/graphql'
 export const ORG_ID = '6a342aa3e92a2f5188845575' // My Organization (imdotrino@gmail.com)
+/** @type {Record<string, string>} */
 export const CHANNELS = {
   twitter: '6a342bf938b5579345ad3317',  // imdotrino (X)
   linkedin: '6a5505d480cc80cdcaabcfd4'  // Dotrino (Página de empresa)
 }
 const DEFAULT_IMAGE = { url: 'https://dotrino.com/og.jpg', altText: 'Dotrino: tu información, en tu servidor, bajo tus reglas' }
 
+/**
+ * @param {string} token
+ * @param {string} query
+ * @param {Record<string, unknown>} variables
+ * @returns {Promise<any>} el `data` de la respuesta
+ */
 async function gql (token, query, variables) {
   const res = await fetch(ENDPOINT, {
     method: 'POST',
@@ -20,6 +27,10 @@ async function gql (token, query, variables) {
   return json.data
 }
 
+/**
+ * @param {string} token
+ * @returns {Promise<Array<{ id: string, name: string, service: string, type: string, displayName: string, isDisconnected: boolean }>>}
+ */
 export async function listChannels (token) {
   const q = 'query($input: ChannelsInput!){ channels(input:$input){ id name service type displayName isDisconnected } }'
   return (await gql(token, q, { input: { organizationId: ORG_ID } })).channels
@@ -27,7 +38,8 @@ export async function listChannels (token) {
 
 /**
  * Encola/publica un post. Devuelve el payload de Buffer; lanza si no fue éxito.
- * @param {{ token:string, channel:'twitter'|'linkedin', text:string, mode?:string, image?:{url:string,altText:string}|null }} p
+ * @param {{ token:string, channel:string, text:string, mode?:string, image?:{url:string,altText:string}|null }} p
+ * @returns {Promise<{ id: string, status: string, channelService: string, dueAt: string | null }>}
  */
 export async function createPost ({ token, channel, text, mode = 'shareNow', image = DEFAULT_IMAGE }) {
   const channelId = CHANNELS[channel]

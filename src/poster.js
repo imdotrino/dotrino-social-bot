@@ -15,12 +15,14 @@ import { createPost } from './buffer.js'
 import { postDiscord } from './discord.js'
 import { pickNews, readPool, readState, writeState, POST_MAX_AGE_MS } from './news.js'
 
+/** @type {string[]} */
 export const PLATFORMS = ['twitter', 'linkedin', 'discord']
 /** Lo que se recuerda por red: es lo que impide publicar dos veces la misma fuente. */
 const HISTORY_MAX = 300
 
 /**
  * @param {{ platform:string, dry?:boolean, log?:(m:string)=>void }} opts
+ * @returns {Promise<{ dry: true, item: import('./news.js').PoolItem, image: { from: string, bytes: number } | null } | { item: import('./news.js').PoolItem, eco: import('./eco.js').Eco, url: string }>}
  */
 export async function runOnce ({ platform, dry = false, log = console.log }) {
   if (!PLATFORMS.includes(platform)) throw new Error(`platform must be one of ${PLATFORMS.join('|')}`)
