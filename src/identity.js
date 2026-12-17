@@ -11,7 +11,7 @@
 // certificó: el `ownerId` del enlace compartible, que rutea al node de Dotrino) y
 // `link` (lo que espera `ContentClient.connect`).
 
-import { loadLink, clientLink, dataDir, renewLink } from '@dotrino/remote-agent/link'
+import { loadLink, clientLink, dataDir, renewLink, ensureRecord } from '@dotrino/remote-agent/link'
 import { pubkeyId } from '@dotrino/identity/capabilities'
 import { waitForSecrets } from '@dotrino/vault/service'
 
@@ -51,6 +51,11 @@ export async function loadBotIdentity () {
   }
   // Una corrida no tiene el tic de renovación de un agente de larga duración: se renueva
   // aquí si vence pronto (y se persiste), o el bot moriría a los 30 días.
+  // EL ACTA, ANTES QUE NADA: sin ella no se sabe a qué bóveda sellar, y desde el corte del
+  // 2026-12-15 lo que va sin sellar se rechaza. Un enlace anterior a remote-agent 0.57.0 no la
+  // tenía: `ensureRecord` la saca de la caché del proxio (o de la bóveda) y la guarda.
+  const rec = await ensureRecord(raw, { dir })
+  if (!rec.ok) throw Object.assign(new Error(`no trusted acta for this device: ${rec.reason}`), { code: 'no-acta' })
   const r = await renewLink(raw, { dir })
   // OJO: esto imprimía `new Date(r.exp)`, y `renewLink` ya no devuelve `exp` —el papel no
   // vence, se ata al acta—. `new Date(undefined).toISOString()` LANZA `RangeError`, así que
@@ -67,7 +72,7 @@ export async function loadBotIdentity () {
     link,
     async signData (data) { return (await link.id.signData(data)).signature },
     /** Lo que piden `fetchSecrets`/`waitForSecrets` cuando la identidad no vive en `service-identity.json`. */
-    secretsArgs: { ns: NS, proxyUrl: link.proxy, masterPubkey: raw.iss, device: raw.device, cert: raw.cert, enc: raw.enc }
+    secretsArgs: { ns: NS, proxyUrl: link.proxy, masterPubkey: raw.iss, device: raw.device, cert: raw.cert, enc: raw.enc, acta: raw.acta }
   }
 }
 

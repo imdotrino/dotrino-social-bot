@@ -6,6 +6,7 @@ declare module '@dotrino/remote-agent/link' {
   export function dataDir(name?: string): string
   export function loadLink(dir?: string): any
   export function enroll(opts: { qr: string, label?: string, dir?: string, ns?: string | null, onChallenge?: (c: { deviceId: string, code: string }) => void, timeoutMs?: number }): Promise<any>
+  export function ensureRecord(link: any, opts?: { dir?: string }): Promise<{ ok: boolean, seq?: number, reason?: string }>
   export function renewLink(link: any, opts?: { dir?: string, force?: boolean }): Promise<{ renewed: boolean, seq?: number | null, reason?: string }>
   export function clientLink(link: any, opts?: { dir?: string }): { id: { signData(data: unknown): Promise<{ signature: string }> }, cert: any, iss: string, proxy: string }
 }
@@ -15,7 +16,7 @@ declare module '@dotrino/identity/capabilities' {
 }
 
 declare module '@dotrino/vault/service' {
-  export interface SecretsArgs { ns: string, proxyUrl: string, masterPubkey: string, device: any, cert: any, enc: any }
+  export interface SecretsArgs { ns: string, proxyUrl: string, masterPubkey: string, device: any, cert: any, enc: any, acta?: any }
   export function fetchSecrets(args: SecretsArgs): Promise<Record<string, string>>
   export function waitForSecrets(args: SecretsArgs & { onRetry?: (e: Error, ms: number) => void }): Promise<Record<string, string>>
 }
